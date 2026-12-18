@@ -1,11 +1,10 @@
 export const catalogLocales = {
-  'it-IT': { label: 'Italiano / Italia', language: 'it', openLibraryLanguage: 'ita', country: 'IT', countryName: 'Italia' },
-  'en-GB': { label: 'English / Regno Unito', language: 'en', openLibraryLanguage: 'eng', country: 'GB', countryName: 'Regno Unito' },
-  'en-US': { label: 'English / Stati Uniti', language: 'en', openLibraryLanguage: 'eng', country: 'US', countryName: 'Stati Uniti' },
-  'fr-FR': { label: 'Français / Francia', language: 'fr', openLibraryLanguage: 'fre', country: 'FR', countryName: 'Francia' },
-  'de-DE': { label: 'Deutsch / Germania', language: 'de', openLibraryLanguage: 'ger', country: 'DE', countryName: 'Germania' },
-  'es-ES': { label: 'Español / Spagna', language: 'es', openLibraryLanguage: 'spa', country: 'ES', countryName: 'Spagna' },
-  'pt-PT': { label: 'Português / Portogallo', language: 'pt', openLibraryLanguage: 'por', country: 'PT', countryName: 'Portogallo' },
+  'it-IT': { label: 'Italiano', language: 'it', openLibraryLanguage: 'ita' },
+  'en-GB': { label: 'English', language: 'en', openLibraryLanguage: 'eng' },
+  'fr-FR': { label: 'Français', language: 'fr', openLibraryLanguage: 'fre' },
+  'de-DE': { label: 'Deutsch', language: 'de', openLibraryLanguage: 'ger' },
+  'es-ES': { label: 'Español', language: 'es', openLibraryLanguage: 'spa' },
+  'pt-PT': { label: 'Português', language: 'pt', openLibraryLanguage: 'por' },
 } as const
 
 export type CatalogLocale = keyof typeof catalogLocales

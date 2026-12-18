@@ -36,6 +36,21 @@ function selectOption(label: string, option: string) {
 }
 
 describe('flusso lettore', () => {
+  it('nasconde il pulsante e chiude le istruzioni quando il browser conferma l’installazione', () => {
+    render(<App />)
+    fireEvent.click(screen.getByRole('button', { name: 'Installa app' }))
+    expect(screen.getByRole('button', { name: 'Chiudi istruzioni' })).toBeTruthy()
+    fireEvent(window, new Event('appinstalled'))
+    expect(screen.queryByRole('button', { name: 'Installa app' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Chiudi istruzioni' })).toBeNull()
+  })
+
+  it('non propone l’installazione quando l’app è aperta in modalità autonoma', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(display-mode: standalone)' }))
+    render(<App />)
+    expect(screen.queryByRole('button', { name: 'Installa app' })).toBeNull()
+  })
+
   it('aggiunge un libro senza ISBN con copertina locale e ne modifica i dati dopo il riavvio', async () => {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
     const image = new File([Uint8Array.from(atob(png), char => char.charCodeAt(0))], 'copertina.png', { type: 'image/png' })
@@ -144,13 +159,13 @@ describe('flusso lettore', () => {
 
   it('apre i menu con la tastiera e permette di chiuderli senza modificare la selezione', async () => {
     render(<App />)
-    const locale = screen.getByRole('combobox', { name: 'Lingua e paese dei libri' })
+    const locale = screen.getByRole('combobox', { name: 'Lingua dei libri' })
     locale.focus()
     fireEvent.keyDown(locale, { key: 'ArrowDown' })
-    expect(screen.getByRole('option', { name: 'Français / Francia' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Français' })).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull())
-    expect(locale.textContent).toContain('Italiano / Italia')
+    expect(locale.textContent).toBe('Italiano')
     fireEvent.click(await screen.findByRole('button', { name: `Apri ${books[0].title}` }))
     const shelf = screen.getByRole('combobox', { name: 'Fai spazio a una nuova storia' })
     fireEvent.keyDown(shelf, { key: 'ArrowDown' })
@@ -350,14 +365,24 @@ describe('flusso lettore', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Cerca per titolo, autore o ISBN' }), { target: { value: 'romanzo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Cerca nel catalogo' }))
     expect(await screen.findByRole('button', { name: 'Apri Edizione italiana' })).toBeTruthy()
-    selectOption('Lingua e paese dei libri', 'Français / Francia')
+    selectOption('Lingua dei libri', 'Français')
     expect(await screen.findByRole('button', { name: 'Apri Édition française' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Apri Edizione italiana' })).toBeNull()
     expect(new URL(fetchMock.mock.calls[1][0]).searchParams.get('q')).toContain('language:fre')
     expect(localStorage.getItem(CATALOG_LOCALE_KEY)).toBe('fr-FR')
     unmount()
     render(<App />)
-    expect(screen.getByRole('combobox', { name: 'Lingua e paese dei libri' }).textContent).toContain('Français / Francia')
+    expect(screen.getByRole('combobox', { name: 'Lingua dei libri' }).textContent).toBe('Français')
+  })
+
+  it('mantiene l’inglese salvato come Stati Uniti e propone una sola opzione inglese', async () => {
+    localStorage.setItem(CATALOG_LOCALE_KEY, 'en-US')
+    render(<App />)
+    const locale = screen.getByRole('combobox', { name: 'Lingua dei libri' })
+    expect(locale.textContent).toBe('English')
+    await screen.findByRole('button', { name: `Apri ${books[0].title}` })
+    fireEvent.keyDown(locale, { key: 'ArrowDown' })
+    expect(screen.getAllByRole('option', { name: /English/ }).map(option => option.textContent)).toEqual(['English'])
   })
 
   it('mostra il selettore solo nel catalogo e conserva la preferenza dopo la navigazione', async () => {
@@ -366,13 +391,13 @@ describe('flusso lettore', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"docs":[]}')))
     render(<App />)
     await screen.findByRole('button', { name: `Aggiungi ${book.title} a Da leggere` })
-    expect(within(screen.getByRole('region', { name: /Esplora il catalogo/ })).getByRole('combobox', { name: 'Lingua e paese dei libri' })).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: /Esplora il catalogo/ })).getByRole('combobox', { name: 'Lingua dei libri' })).toBeTruthy()
     expect(within(screen.getByRole('region', { name: /Esplora il catalogo/ })).getByRole('search')).toBeTruthy()
-    selectOption('Lingua e paese dei libri', 'Français / Francia')
+    selectOption('Lingua dei libri', 'Français')
     fireEvent.click(await screen.findByRole('button', { name: `Aggiungi ${book.title} a Da leggere` }))
     const navigation = screen.getByRole('navigation', { name: 'Navigazione principale' })
     fireEvent.click(within(navigation).getByRole('button', { name: 'La mia libreria 1' }))
-    expect(screen.queryByRole('combobox', { name: 'Lingua e paese dei libri' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'Lingua dei libri' })).toBeNull()
     expect(within(screen.getByRole('region', { name: /La mia libreria/ })).getByRole('search')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: `Apri ${book.title}` }))
     expect(screen.queryByRole('link', { name: /Cerca nelle librerie/ })).toBeNull()
@@ -380,13 +405,13 @@ describe('flusso lettore', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
     for (const name of ['In lettura 0', 'Da leggere 1', 'Letti 0']) {
       fireEvent.click(within(screen.getByRole('navigation', { name: 'Scaffali' })).getByRole('button', { name }))
-      expect(screen.queryByRole('combobox', { name: 'Lingua e paese dei libri' })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: 'Lingua dei libri' })).toBeNull()
     }
     fireEvent.click(within(navigation).getByRole('button', { name: 'Esplora' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Cerca per titolo, autore o ISBN' }), { target: { value: 'romanzo' } })
     fireEvent.submit(screen.getByRole('search'))
-    expect(screen.getByRole('combobox', { name: 'Lingua e paese dei libri' }).textContent).toContain('Français / Francia')
-    expect(within(screen.getByRole('region', { name: /Risultati per/ })).getByRole('combobox', { name: 'Lingua e paese dei libri' })).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: 'Lingua dei libri' }).textContent).toBe('Français')
+    expect(within(screen.getByRole('region', { name: /Risultati per/ })).getByRole('combobox', { name: 'Lingua dei libri' })).toBeTruthy()
     expect(within(screen.getByRole('region', { name: /Risultati per/ })).getByRole('search')).toBeTruthy()
     await screen.findByText(/Nessuna edizione con ISBN nella lingua scelta/)
     expect(new URL(vi.mocked(fetch).mock.calls[0][0] as string).searchParams.get('q')).toContain('language:fre')
@@ -465,6 +490,66 @@ describe('flusso lettore', () => {
     fireEvent.change(input, { target: { value: '8804-37631-7' } })
     expect(screen.getByRole('button', { name: 'Apri The exact edition' })).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('mantiene l’aggiunta manuale subito dopo gli ultimi risultati, anche caricando altre pagine', async () => {
+    const page = (id: number, title: string, isbn: string) => new Response(JSON.stringify({
+      numFound: 2,
+      docs: [{ key: `/works/OL${id}W`, editions: { docs: [
+        { key: `/books/OL${id}M`, title, language: ['ita'], isbn: [isbn] },
+      ] } }],
+    }))
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(page(1, 'Primo risultato', '9788804376316'))
+      .mockResolvedValueOnce(page(2, 'Secondo risultato', '9788831003384')))
+    render(<App />)
+    await screen.findByRole('button', { name: `Apri ${books[0].title}` })
+    expect(screen.queryByRole('button', { name: 'Aggiungi libro manualmente' })).toBeNull()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Cerca per titolo, autore o ISBN' }), { target: { value: 'romanzo' } })
+    fireEvent.submit(screen.getByRole('search'))
+
+    const first = (await screen.findByRole('button', { name: 'Apri Primo risultato' })).closest('article')
+    const grid = screen.getByRole('region', { name: /Risultati per/ }).querySelector<HTMLDivElement>('div.book-grid')!
+    const addButton = within(grid).getByRole('button', { name: 'Aggiungi libro manualmente' })
+    expect([...grid.children]).toEqual([first, addButton])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Carica altri libri' }))
+    const second = (await screen.findByRole('button', { name: 'Apri Secondo risultato' })).closest('article')
+    expect([...grid.children]).toEqual([first, second, addButton])
+    expect(screen.getByText(/^2 edizioni · Catalogo/)).toBeTruthy()
+    fireEvent.click(addButton)
+    const dialog = screen.getByRole('dialog', { name: 'Aggiungi libro manualmente' })
+    expect(within(dialog).getByLabelText('Titolo')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Annulla' }))
+    expect(grid.lastElementChild).toBe(addButton)
+  })
+
+  it('mostra l’aggiunta manuale come unica scheda quando la ricerca non restituisce libri', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"docs":[]}')))
+    render(<App />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Cerca per titolo, autore o ISBN' }), { target: { value: 'titolo assente' } })
+    fireEvent.submit(screen.getByRole('search'))
+    await screen.findByRole('heading', { name: 'Nessun libro in questa pagina' })
+
+    const grid = screen.getByRole('region', { name: /Risultati per/ }).querySelector<HTMLDivElement>('div.book-grid')!
+    expect([...grid.children]).toEqual([within(grid).getByRole('button', { name: 'Aggiungi libro manualmente' })])
+  })
+
+  it('mostra l’aggiunta manuale sotto la griglia della libreria, fuori dai risultati', async () => {
+    const book = books[0]
+    vi.mocked(discoverBooks).mockResolvedValue({ books: [book] })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: `Aggiungi ${book.title} a Da leggere` }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' }))
+      .getByRole('button', { name: 'La mia libreria 1' }))
+
+    const region = screen.getByRole('region', { name: /La mia libreria/ })
+    const grid = within(region).getByRole('article').parentElement!
+    const addButton = screen.getByRole('button', { name: 'Aggiungi libro manualmente' })
+    expect(grid.nextElementSibling).toBe(addButton)
+
+    fireEvent.click(addButton)
+    expect(screen.getByRole('dialog', { name: 'Aggiungi libro manualmente' })).toBeTruthy()
   })
 
   it('limita la ricerca negli scaffali ai libri salvati, senza chiamate online anche con Invio o lente', async () => {
@@ -550,7 +635,7 @@ describe('flusso lettore', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Carica altri libri' }))
     await waitFor(() => expect(discoverBooks).toHaveBeenCalledTimes(2))
     const oldSignal = vi.mocked(discoverBooks).mock.calls[1][0]
-    selectOption('Lingua e paese dei libri', 'Français / Francia')
+    selectOption('Lingua dei libri', 'Français')
     await screen.findByRole('button', { name: `Apri ${french.title}` })
     expect(oldSignal.aborted).toBe(true)
     resolveOld({ books: [italian] })

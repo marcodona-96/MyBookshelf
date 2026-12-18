@@ -229,12 +229,13 @@ export default function App() {
   const [catalogSettings] = useState(() => {
     try {
       const saved = localStorage.getItem(CATALOG_LOCALE_KEY)
+      if (saved === 'en-US') return { locale: 'en-GB' as const, error: '' }
       if (saved !== null && !isCatalogLocale(saved)) {
-        return { locale: 'it-IT' as CatalogLocale, error: 'Preferenza lingua/paese non valida. Seleziona nuovamente il catalogo desiderato.' }
+        return { locale: 'it-IT' as CatalogLocale, error: 'Preferenza di lingua non valida. Seleziona nuovamente la lingua dei libri.' }
       }
       return { locale: saved ?? 'it-IT', error: '' }
     } catch {
-      return { locale: 'it-IT' as CatalogLocale, error: 'Non riesco a leggere la preferenza lingua/paese. Controlla le impostazioni del browser.' }
+      return { locale: 'it-IT' as CatalogLocale, error: 'Non riesco a leggere la preferenza di lingua. Controlla le impostazioni del browser.' }
     }
   })
   const [catalogLocale, setCatalogLocale] = useState<CatalogLocale>(catalogSettings.locale)
@@ -260,6 +261,9 @@ export default function App() {
   const [notice, setNotice] = useState(catalogSettings.error)
   const [online, setOnline] = useState(navigator.onLine)
   const [install, setInstall] = useState<InstallEvent | null>(null)
+  const [appInstalled, setAppInstalled] = useState(() =>
+    window.matchMedia?.('(display-mode: standalone)').matches === true
+    || ('standalone' in navigator && navigator.standalone === true))
   const [showInstallHelp, setShowInstallHelp] = useState(false)
   const [sort, setSort] = useState('suggested')
   const importInput = useRef<HTMLInputElement>(null)
@@ -306,7 +310,7 @@ export default function App() {
     const onOnline = () => setOnline(true)
     const onOffline = () => setOnline(false)
     const onInstall = (event: Event) => { event.preventDefault(); setInstall(event as InstallEvent) }
-    const onInstalled = () => { setInstall(null); setShowInstallHelp(false); setNotice('App installata. Buone letture!') }
+    const onInstalled = () => { setAppInstalled(true); setInstall(null); setShowInstallHelp(false); setNotice('App installata. Buone letture!') }
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     window.addEventListener('beforeinstallprompt', onInstall)
@@ -424,12 +428,12 @@ export default function App() {
       <header className="topbar">
         <div className="mobile-brand"><BookOpen size={23} /><span>MyBookshelf<span className="brand-dot" aria-hidden="true">.</span></span></div>
         <div className="breadcrumb">Il piacere di perdersi in una storia<span>✦</span></div>
-        <button className="install-button" onClick={async () => {
+        {!appInstalled && <button className="install-button" onClick={async () => {
           if (install) {
             try { await install.prompt(); await install.userChoice; setInstall(null) }
             catch { setNotice('Installazione non riuscita. Puoi riprovare dal menu del browser.') }
           } else setShowInstallHelp(value => !value)
-        }}><ArrowDownToLine size={17} /><span>Portami con te</span></button>
+        }}><ArrowDownToLine size={17} /><span>Installa app</span></button>}
       </header>
       {!showingStats && searchSource === 'Open Library' && <details className="catalog-setup">
         <summary><span>Catalogo limitato · Open Library</span><strong>Attiva Google Books</strong></summary>
@@ -455,7 +459,6 @@ export default function App() {
         </>}
         {showingStats && <ReadingStatistics library={library} onOpenRead={() => navigate('read')} />}
         {!discovering && !showingStats && <section className="library-intro"><span className="eyebrow">IL TUO DIARIO DI LETTURA</span><h1>Le <i>tue</i> storie.</h1><p>Ogni libro è un incontro. Qui custodisci i tuoi.</p><div className="library-stats"><span><BookOpen size={18} /><strong>{counts.reading}</strong> in lettura</span><span><Bookmark size={18} /><strong>{counts.want}</strong> da leggere</span><span><BookCheck size={18} /><strong>{counts.read}</strong> letti</span></div></section>}
-        {!discovering && !showingStats && <button className="button-green add-manual-book" onClick={() => setManualBook('new')}><Plus size={16} /> Aggiungi libro manualmente</button>}
         {!showingStats && <section className="catalog-section" ref={searchSection} aria-labelledby="catalog-title">
           <div className="catalog-heading"><div><span className="eyebrow">{discovering ? `DAL CATALOGO ${catalogSource.toUpperCase()}` : 'LA TUA COLLEZIONE'}</span><h2 id="catalog-title">{title}<span className="title-dot">.</span></h2></div>
             <div className="catalog-tools">{!discovering && <><button className="text-button" onClick={exportLibrary} title="Esporta la libreria in JSON" aria-label="Esporta libreria"><ArrowDownToLine size={16} /><span>Esporta</span></button><button className="text-button" onClick={() => importInput.current?.click()} aria-label="Importa libreria"><Plus size={16} /><span>Importa</span></button></>}
@@ -476,17 +479,17 @@ export default function App() {
               {query && <button type="button" className="clear-search" onClick={() => { if (submitted) resetCatalog(); setQuery(''); setSubmitted(''); searchInput.current?.focus() }} aria-label="Cancella ricerca"><X size={15} /></button>}
               {discovering && <kbd>Invio ↵</kbd>}
             </form>
-            {discovering && <div className="catalog-preferences"><span className="catalog-preferences-label"><Globe2 size={16} /> Lingua e paese dei libri</span><SelectMenu label="Lingua e paese dei libri" value={catalogLocale} className="locale-trigger" options={Object.entries(catalogLocales).map(([value, market]) => {
-              if (!isCatalogLocale(value)) throw new Error('Lingua e paese non supportati.')
+            {discovering && <div className="catalog-preferences"><span className="catalog-preferences-label"><Globe2 size={16} /> Lingua dei libri</span><SelectMenu label="Lingua dei libri" value={catalogLocale} className="locale-trigger" options={Object.entries(catalogLocales).map(([value, market]) => {
+              if (!isCatalogLocale(value)) throw new Error('Lingua non supportata.')
               return { value, label: market.label }
             })} onChange={next => {
-            if (!isCatalogLocale(next)) { setNotice('Lingua e paese non supportati.'); return }
+            if (!isCatalogLocale(next)) { setNotice('Lingua non supportata.'); return }
             if (next === catalogLocale) return
             try {
               localStorage.setItem(CATALOG_LOCALE_KEY, next)
               setCatalogLocale(next)
               resetCatalog()
-            } catch { setNotice('Non è stato possibile salvare lingua e paese. La preferenza non è stata modificata.') }
+            } catch { setNotice('Non è stato possibile salvare la lingua. La preferenza non è stata modificata.') }
             }} /></div>}
           </div>
           {!discovering ? <div className="filter-row library-filters" aria-label="Filtra scaffali">{(['library', 'reading', 'want', 'read'] as const).map(shelf => <button key={shelf} className={view === shelf ? 'selected' : ''} onClick={() => { setView(shelf); setGenre('Tutti') }}>{shelf === 'library' ? 'Tutti i libri' : shelfLabels[shelf]}<span>{shelf === 'library' ? Object.keys(library).length : counts[shelf]}</span></button>)}</div>
@@ -496,21 +499,33 @@ export default function App() {
           {searching && <button className="back-link" onClick={() => { resetCatalog(); setSubmitted(''); setQuery(''); setGenre('Tutti') }}><ArrowLeft size={15} /> Torna a Esplora</button>}
           {searching && <p className="edition-search-note">{searchedIsbn
             ? 'Ricerca dell’edizione esatta per ISBN, senza filtro lingua.'
-            : <>Edizioni con ISBN · {catalogLocales[catalogLocale].label} · {catalogSource === 'Google Books' ? 'Risultati per pertinenza; le edizioni segnalate come eBook sono escluse.' : 'Open Library: copertura limitata, un’edizione per opera.'} Il paese selezionato non garantisce la distribuzione locale.</>}</p>}
+            : <>Edizioni con ISBN · {catalogLocales[catalogLocale].label} · {catalogSource === 'Google Books' ? 'Risultati per pertinenza; le edizioni segnalate come eBook sono escluse.' : 'Open Library: copertura limitata, un’edizione per opera.'}</>}</p>}
           {query.trim() && !searching && <div className="local-search-note">{discovering ? <>Premi Invio per cercare “{query}” in tutto il catalogo online. <button onClick={submitSearch}>Cerca nel catalogo online <ArrowRight size={14} /></button></> : `Filtro nella libreria per “${query}”.`}</div>}
           {discovering && offset === 0 && searchState === 'loading' ? <div className="empty-state" role="status"><LoaderCircle className="spin" size={30} /><h3>Tra migliaia di storie…</h3><p>Sto cercando il tuo prossimo libro.</p></div>
             : discovering && offset === 0 && searchState === 'error' ? <div className="empty-state" role="alert">{invalidIsbn ? <BookMarked size={30} /> : <WifiOff size={30} />}<h3>{invalidIsbn ? 'Controlla il codice ISBN' : 'Il catalogo si fa attendere'}</h3><p>{searchError}</p><button className="button-green" onClick={() => {
               if (invalidIsbn) { searchInput.current?.focus(); searchInput.current?.select() }
               else setSearchAttempt(value => value + 1)
             }}>{invalidIsbn ? 'Correggi ISBN' : 'Riprova'}</button></div>
-              : displayed.length ? <div className="book-grid">{displayed.map(book => <BookCard key={book.id} book={book} saved={library[book.id]} showIsbn={!discovering || searching} onOpen={() => openBook(book)} onSave={() => {
-                if (libraryRef.current[book.id]) openBook(book)
-                else saveShelf(book, 'want')
-              }} />)}</div> : <div className="empty-state"><BookHeart size={38} strokeWidth={1.2} /><h3>{discovering ? 'Nessun libro in questa pagina' : query ? 'Questa storia non è ancora qui' : 'Uno scaffale pieno di possibilità'}</h3><p>{discovering ? searchedIsbn ? 'Nessuna edizione corrispondente a questo ISBN è stata trovata nel catalogo. Controlla il codice: non verranno mostrate edizioni diverse.' : nextOffset !== undefined ? 'Questa pagina non contiene edizioni valide nella lingua scelta. Carica altri risultati per proseguire.' : 'Nessuna edizione con ISBN nella lingua scelta è stata trovata nel catalogo. Prova un altro genere, un titolo, un autore o cambia lingua.' : query ? 'Prova un altro titolo, il nome di un autore o un ISBN.' : 'Ogni libreria inizia da un primo libro. Tocca + su una copertina per aggiungerlo.'}</p><button className="button-green" onClick={() => {
+            : <>
+              {!displayed.length && <div className="empty-state"><BookHeart size={38} strokeWidth={1.2} /><h3>{discovering ? 'Nessun libro in questa pagina' : query ? 'Questa storia non è ancora qui' : 'Uno scaffale pieno di possibilità'}</h3><p>{discovering ? searchedIsbn ? 'Nessuna edizione corrispondente a questo ISBN è stata trovata nel catalogo. Controlla il codice: non verranno mostrate edizioni diverse.' : nextOffset !== undefined ? 'Questa pagina non contiene edizioni valide nella lingua scelta. Carica altri risultati per proseguire.' : 'Nessuna edizione con ISBN nella lingua scelta è stata trovata nel catalogo. Prova un altro genere, un titolo, un autore o cambia lingua.' : query ? 'Prova un altro titolo, il nome di un autore o un ISBN.' : 'Ogni libreria inizia da un primo libro. Tocca + su una copertina per aggiungerlo.'}</p><button className="button-green" onClick={() => {
                 if (discovering) { resetCatalog(); setQuery(''); setSubmitted(''); setGenre('Tutti'); searchInput.current?.focus(); setSearchAttempt(value => value + 1) }
                 else if (query.trim()) { setQuery(''); searchInput.current?.focus() }
                 else navigate('discover')
               }}>{!discovering && query.trim() ? 'Cancella filtro' : query || searching ? 'Esplora altri libri' : 'Trova la tua prima storia'}<ArrowRight size={16} /></button></div>}
+              {(displayed.length > 0 || searching) && <div className="book-grid">
+                {displayed.map(book => <BookCard key={book.id} book={book} saved={library[book.id]} showIsbn={!discovering || searching} onOpen={() => openBook(book)} onSave={() => {
+                  if (libraryRef.current[book.id]) openBook(book)
+                  else saveShelf(book, 'want')
+                }} />)}
+                {searching && <button type="button" className="cover-stage manual-book-card" onClick={() => setManualBook('new')}>
+                  <Plus size={24} aria-hidden="true" />
+                  <span>Aggiungi libro manualmente</span>
+                </button>}
+              </div>}
+            </>}
+          {!discovering && <button type="button" className="text-button library-add-manual" onClick={() => setManualBook('new')}>
+            <Plus size={14} aria-hidden="true" /> Aggiungi libro manualmente
+          </button>}
           {discovering && offset > 0 && searchState === 'error' && <div className="inline-error catalog-page-error" role="alert">{searchError} I libri già caricati restano disponibili. <button onClick={() => setSearchAttempt(value => value + 1)}>Riprova</button></div>}
           {discovering && nextOffset !== undefined && <div className="catalog-bottom catalog-pagination"><span>{displayed.length} {displayed.length === 1 ? 'edizione caricata' : 'edizioni caricate'}</span><button className="button-green" disabled={searchState === 'loading'} onClick={() => {
             if (nextOffset !== undefined) {

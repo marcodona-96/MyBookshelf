@@ -112,7 +112,7 @@ senza richieste di rete.
   La griglia Esplora non mostra gli ISBN: restano nella scheda del libro,
   nei risultati di ricerca e nella libreria personale.
   I duplicati tra pagine sono esclusi per identificativo e ISBN equivalente.
-  Cambiare lingua/paese o genere riparte dalla prima pagina; le risposte delle
+  Cambiare lingua o genere riparte dalla prima pagina; le risposte delle
   richieste precedenti vengono ignorate. Un errore sulle pagine successive
   conserva i libri già caricati e permette di riprovare la stessa pagina.
 - **Esplora usa Open Library**, anche con una chiave Google configurata, perché
@@ -132,19 +132,18 @@ senza richieste di rete.
   Google Books richiede fino a 40 risultati per pertinenza, mantiene le edizioni
   distinte per ISBN ed esclude i record segnalati come eBook e le riviste.
   Open Library restituisce l'edizione più recente censita con ISBN per opera.
-- Selettore lingua/paese dei libri, salvato sul dispositivo, inizialmente
-  Italiano / Italia. Supporta anche inglese (Regno Unito e Stati Uniti), francese
-  (Francia), tedesco (Germania), spagnolo (Spagna) e portoghese (Portogallo).
+- Selettore della lingua dei libri, salvato sul dispositivo, inizialmente
+  Italiano. Supporta anche inglese, francese, tedesco, spagnolo e portoghese.
   Visibile nella sezione Esplora il catalogo e nei risultati di ricerca, non
   negli scaffali personali.
-  L'interfaccia resta in italiano; la lingua filtra le edizioni, mentre il paese
-  selezionato non certifica distribuzione o disponibilità locale.
+  L'interfaccia resta in italiano. Le edizioni non sono filtrate per paese.
 - Le trame Google Books vengono dalla scheda del volume; quelle Open Library
   prima dall'edizione e, quando assenti, dall'opera. Possono essere nella lingua
   originale. I tag HTML delle descrizioni Google sono convertiti in testo.
 - Scaffali Da leggere, In lettura e Letti; progresso percentuale e valutazione.
-- In **La mia libreria**, usa **Aggiungi libro manualmente** anche per i libri
-  non presenti nel catalogo o privi di ISBN. Titolo e autore sono obbligatori;
+- Usa **Aggiungi libro manualmente** sotto la griglia di **La mia libreria** o nell'ultima
+  scheda dei risultati di ricerca in **Esplora**, anche per i libri non presenti
+  nel catalogo o privi di ISBN. Titolo e autore sono obbligatori;
   puoi aggiungere ISBN, genere, editore, lingua, anno, numero di pagine e trama.
   La copertina si carica dal dispositivo (JPEG, PNG o WebP fino a 1 MB) e resta
   disponibile offline, anche nel backup JSON. Puoi correggere i dati dalla scheda
@@ -169,15 +168,15 @@ senza richieste di rete.
 - Esportazione/importazione JSON dalla libreria. L'importazione unisce i libri e
   aggiorna quelli con lo stesso identificativo: esportare prima una copia se serve.
 - Installazione tramite il browser su dispositivi compatibili; istruzioni
-  disponibili con il pulsante “Portami con te”.
+  disponibili con **Installa app**. Il pulsante è nascosto nell'app aperta in
+  modalità autonoma o quando il browser conferma l'installazione nella scheda.
 
 La libreria parte vuota: i consigli non sono libri già aggiunti. I dati possono
 andare persi cancellando i dati del browser: usare regolarmente l'esportazione.
 I libri di edizioni/cataloghi diversi possono apparire come voci separate.
 Le copertine arrivano dal provider del volume. Nella ricerca si usa solo quella associata
 all'edizione selezionata, senza ripiego sulla copertina di un'altra lingua.
-La lingua selezionata si applica sia a Esplora sia alle ricerche online per testo;
-il paese selezionato non garantisce disponibilità commerciale.
+La lingua selezionata si applica sia a Esplora sia alle ricerche online per testo.
 Le pagine sono di massimo 40 record Google Books o 24 opere Open Library:
 i filtri per lingua, ISBN e formato possono ridurre il numero di libri mostrati.
 Esplora scorre automaticamente fino a cinque pagine per cercare di raccogliere
