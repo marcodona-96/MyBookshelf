@@ -1,4 +1,4 @@
-# Tra le righe
+# MyBookshelf
 
 Libreria personale in italiano, responsive e installabile come PWA.
 
@@ -143,6 +143,28 @@ senza richieste di rete.
   prima dall'edizione e, quando assenti, dall'opera. Possono essere nella lingua
   originale. I tag HTML delle descrizioni Google sono convertiti in testo.
 - Scaffali Da leggere, In lettura e Letti; progresso percentuale e valutazione.
+- In **La mia libreria**, usa **Aggiungi libro manualmente** anche per i libri
+  non presenti nel catalogo o privi di ISBN. Titolo e autore sono obbligatori;
+  puoi aggiungere ISBN, genere, editore, lingua, anno, numero di pagine e trama.
+  La copertina si carica dal dispositivo (JPEG, PNG o WebP fino a 1 MB) e resta
+  disponibile offline, anche nel backup JSON. Puoi correggere i dati dalla scheda
+  del libro con **Modifica libro**.
+- Puoi scegliere o modificare il genere nella scheda del libro, anche se il
+  catalogo ne indica già uno. La scelta viene salvata nella libreria e
+  contribuisce alle statistiche dei libri letti.
+- Le date di inizio e fine lettura si salvano automaticamente. Puoi modificarle
+  o rimuoverle nella scheda. **Da leggere** non mostra date, **In lettura** mostra
+  solo l'inizio e **Letti** le mostra entrambe. Entrando in **In lettura**,
+  l'inizio si compila con la data di oggi se il campo è vuoto e non c'è una data
+  di fine precedente. La fine si compila solo passando da **In lettura** a
+  **Letti** (anche con **L’ho finito**) e solo se il campo è vuoto. Le date restano
+  nell'esportazione JSON e non sono richieste per importare librerie esistenti.
+- **Statistiche** usa i libri nello scaffale **Letti**. La media stimata divide
+  le pagine dei libri con entrambe le date e un numero di pagine noto per i giorni
+  coperti da quelle letture, estremi inclusi e senza contare due volte i giorni
+  sovrapposti. Il riepilogo mensile raggruppa le conclusioni per mese di fine
+  (sommando tutti gli anni); i generi sono ordinati per numero di libri letti
+  con genere noto, anche senza date.
 - Salvataggio locale nel browser, senza account o sincronizzazione cloud.
 - Esportazione/importazione JSON dalla libreria. L'importazione unisce i libri e
   aggiorna quelli con lo stesso identificativo: esportare prima una copia se serve.

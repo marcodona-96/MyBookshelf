@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png'],
       manifest: {
-        name: 'Tra le righe — La tua libreria',
-        short_name: 'Tra le righe',
+        name: 'MyBookshelf',
+        short_name: 'MyBookshelf',
         description: 'Il tuo piccolo mondo di storie, sempre con te.',
         lang: 'it',
         theme_color: '#244b3e',

@@ -16,8 +16,31 @@ export type Book = {
   publisher?: string
   language?: string
 }
-export type SavedBook = { book: Book; shelf: Shelf; progress: number; rating: number }
+export type SavedBook = { book: Book; shelf: Shelf; progress: number; rating: number; startedOn?: string; finishedOn?: string }
 export type Library = Record<string, SavedBook>
+
+export const MAX_MANUAL_COVER_BYTES = 1024 * 1024
+export const manualCoverTypes = ['image/jpeg', 'image/png', 'image/webp'] as const
+
+export function isManualBook(id: Book['id']): boolean {
+  return id.startsWith('manual:')
+}
+
+export function isManualCover(cover: unknown): cover is string {
+  if (typeof cover !== 'string') return false
+  const comma = cover.indexOf(',')
+  if (!manualCoverTypes.some(type => cover.slice(0, comma) === `data:${type};base64`)) return false
+  if (cover.length - comma - 1 > Math.ceil(MAX_MANUAL_COVER_BYTES / 3) * 4) return false
+  const encoded = cover.slice(comma + 1)
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0
+  return encoded.length > 0 && encoded.length % 4 === 0
+    && encoded.length * 3 / 4 - padding <= MAX_MANUAL_COVER_BYTES
+    && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+}
+
+export function hasBookGenre(genre: Book['genre']): boolean {
+  return Boolean(genre.trim()) && genre !== 'Dal catalogo'
+}
 
 export function mergeCatalogBooks(previous: Book[], incoming: Book[]): Book[] {
   const combined = [...previous]
@@ -93,6 +116,14 @@ export const shelfLabels: Record<Shelf, string> = {
 }
 export const STORAGE_KEY = 'tra-le-righe.library.v1'
 
+const dayMs = 86_400_000
+
+export function isReadingDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false
+  const date = new Date(`${value}T00:00:00Z`)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+}
+
 export function parseLibrary(raw: string | null): Library {
   if (raw === null) return {}
   const parsed: unknown = JSON.parse(raw)
@@ -106,7 +137,8 @@ export function parseLibrary(raw: string | null): Library {
     const value = book as Record<string, unknown>
     if (value.id !== id || typeof value.title !== 'string' || typeof value.author !== 'string'
       || typeof value.genre !== 'string' || typeof value.color !== 'string'
-      || (value.cover !== undefined && (typeof value.cover !== 'string' || !value.cover.startsWith('https://')))
+      || (value.cover !== undefined && (typeof value.cover !== 'string'
+        || (!value.cover.startsWith('https://') && !(isManualBook(id) && isManualCover(value.cover)))))
       || (value.description !== undefined && typeof value.description !== 'string')
       || (value.year !== undefined && (typeof value.year !== 'number' || !Number.isFinite(value.year)))
       || (value.pages !== undefined && (typeof value.pages !== 'number' || !Number.isFinite(value.pages) || value.pages <= 0))
@@ -119,7 +151,17 @@ export function parseLibrary(raw: string | null): Library {
       || typeof item.rating !== 'number' || !Number.isInteger(item.rating) || item.rating < 0 || item.rating > 5) {
       throw new Error('Il formato della libreria salvata non è valido')
     }
-    library[id] = { book: value as Book, shelf: item.shelf as Shelf, progress: item.progress, rating: item.rating }
+    const { startedOn, finishedOn } = item
+    if ((startedOn !== undefined && !isReadingDate(startedOn))
+      || (finishedOn !== undefined && !isReadingDate(finishedOn))
+      || (startedOn && finishedOn && finishedOn < startedOn)) {
+      throw new Error('Le date di lettura salvate non sono valide')
+    }
+    library[id] = {
+      book: value as Book, shelf: item.shelf as Shelf, progress: item.progress, rating: item.rating,
+      ...(startedOn !== undefined && { startedOn }),
+      ...(finishedOn !== undefined && { finishedOn }),
+    }
   }
   return library
 }
@@ -129,10 +171,43 @@ export function setBookShelf(library: Library, book: Book, shelf: Shelf): Librar
   return {
     ...library,
     [book.id]: {
-      book, shelf,
+      ...previous, book, shelf,
       progress: shelf === 'read' ? 100 : previous?.shelf === 'read' ? 0 : previous?.progress ?? 0,
       rating: previous?.rating ?? 0,
     },
+  }
+}
+
+export function getReadingStatistics(library: Library) {
+  const monthlyCompletions = Array.from({ length: 12 }, () => 0)
+  const genres = new Map<string, number>()
+  const intervals: { start: number; end: number }[] = []
+  let completed = 0
+  let pages = 0
+
+  for (const { book, shelf, startedOn, finishedOn } of Object.values(library)) {
+    if (shelf !== 'read') continue
+    completed++
+    if (hasBookGenre(book.genre)) genres.set(book.genre, (genres.get(book.genre) ?? 0) + 1)
+    if (!finishedOn) continue
+    monthlyCompletions[Number(finishedOn.slice(5, 7)) - 1]++
+    if (!startedOn || !book.pages) continue
+    pages += book.pages
+    intervals.push({ start: Date.parse(startedOn) / dayMs, end: Date.parse(finishedOn) / dayMs })
+  }
+
+  let days = 0
+  let lastEnd = -Infinity
+  // Count each calendar day once, even when reading several books in parallel.
+  for (const { start, end } of intervals.sort((a, b) => a.start - b.start)) {
+    days += Math.max(0, end - Math.max(start, lastEnd + 1) + 1)
+    lastEnd = Math.max(lastEnd, end)
+  }
+
+  return {
+    completed, monthlyCompletions,
+    pagesPerDay: days ? pages / days : null,
+    genres: [...genres].sort(([nameA, countA], [nameB, countB]) => countB - countA || nameA.localeCompare(nameB, 'it')),
   }
 }
 

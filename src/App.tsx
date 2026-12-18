@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Select from '@radix-ui/react-select'
 import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, BookCheck, BookHeart, BookMarked,
+  ArrowDownToLine, ArrowLeft, ArrowRight, BookCheck, BookHeart, BookMarked, ChartNoAxesColumn,
   BookOpen, Bookmark, Check, ChevronDown, Compass, ExternalLink, Flower2, Globe2, Heart,
-  LibraryBig, LoaderCircle, Plus, Search, Sparkles, Star, Trash2, WifiOff, X,
+  LibraryBig, LoaderCircle, Pencil, Plus, Search, Sparkles, Star, Trash2, WifiOff, X,
 } from 'lucide-react'
-import { filterBooks, mergeCatalogBooks, parseLibrary, setBookShelf, shelfLabels, STORAGE_KEY } from './books'
+import { filterBooks, hasBookGenre, isManualBook, isReadingDate, mergeCatalogBooks, parseLibrary, setBookShelf, shelfLabels, STORAGE_KEY } from './books'
 import type { Book, Library, SavedBook, Shelf } from './books'
 import { discoverBooks, getCatalogSource, getDescription, searchBookPage } from './api'
 import { catalogGenres, catalogLocales, CATALOG_LOCALE_KEY, isCatalogLocale, parseBookSearch } from './catalog'
 import type { CatalogGenre, CatalogLocale } from './catalog'
+import BookDialog from './BookDialog'
+import ManualBookDialog from './ManualBookDialog'
+import ReadingStatistics from './ReadingStatistics'
 
-type View = 'discover' | 'library' | Shelf
+type View = 'discover' | 'library' | 'stats' | Shelf
+type BookUpdate = Partial<Pick<SavedBook, 'progress' | 'rating' | 'startedOn' | 'finishedOn'>>
+const genreOptions = catalogGenres.filter(value => value !== 'Tutti').map(value => ({ value, label: value }))
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 
 function SelectMenu<T extends string>({ label, value, options, onChange, placeholder, className = '' }: {
@@ -43,12 +48,14 @@ function SelectMenu<T extends string>({ label, value, options, onChange, placeho
 
 function Cover({ book, className = '' }: { book: Book; className?: string }) {
   const [failed, setFailed] = useState(false)
+  if (book.cover && !failed) return <div className={`real-book-cover ${className}`}>
+    <img src={book.cover} alt={`Copertina di ${book.title}`} loading="lazy"
+      onError={() => setFailed(true)} onLoad={event => {
+        if (!isManualBook(book.id) && event.currentTarget.naturalWidth < 10) setFailed(true)
+      }} />
+  </div>
   return <div className={`book-cover ${className}`} style={{ backgroundColor: book.color }}>
     <div className="cover-fallback"><BookOpen size={26} /><span>{book.title}</span><small>{book.author}</small></div>
-    {book.cover && !failed && <img src={book.cover} alt={`Copertina di ${book.title}`} loading="lazy"
-      onError={() => setFailed(true)} onLoad={event => {
-        if (event.currentTarget.naturalWidth < 10) setFailed(true)
-      }} />}
   </div>
 }
 
@@ -80,59 +87,61 @@ function BookCard({ book, saved, showIsbn, onOpen, onSave }: {
     <span className="book-genre">{book.genre}</span>
     <button className="book-title" onClick={onOpen}>{book.title}</button>
     <p className="book-author">{book.author}</p>
-    {book.isbn && (book.publisher || showIsbn) && <p className="book-edition">{book.publisher && <span>{book.publisher}</span>}{showIsbn && <>ISBN {book.isbn}</>}</p>}
+    {(book.publisher || (book.isbn && showIsbn)) && <p className="book-edition">{book.publisher && <span>{book.publisher}</span>}{showIsbn && book.isbn && <>ISBN {book.isbn}</>}</p>}
     {saved?.shelf === 'reading' && <div className="card-progress"><div><span style={{ width: `${saved.progress}%` }} /></div><small>{saved.progress}%</small></div>}
     {saved?.shelf === 'read' && saved.rating > 0 && <div className="card-stars" aria-label={`${saved.rating} stelle su 5`}>{Array.from({ length: saved.rating }, (_, i) => <Star key={i} size={12} fill="currentColor" />)}</div>}
   </article>
 }
 
-function BookDetails({ book, saved, onClose, onShelf, onUpdate, onRemove }: {
+function BookDetails({ book, saved, onClose, onShelf, onUpdate, onRemove, onEdit }: {
   book: Book; saved?: SavedBook; onClose: () => void
-  onShelf: (book: Book, shelf: Shelf) => void
-  onUpdate: (book: Book, patch: Partial<Pick<SavedBook, 'progress' | 'rating'>>) => void
+  onShelf: (book: Book, shelf: Shelf) => string | undefined
+  onUpdate: (book: Book, patch: BookUpdate) => boolean
   onRemove: () => void
+  onEdit: (book: Book) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [detail, setDetail] = useState(book)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
-  useLayoutEffect(() => {
-    const element = dialog.current
-    const scrollY = window.scrollY
-    const scrollX = window.scrollX
-    const body = document.body
-    const root = document.documentElement
-    const properties = ['position', 'top', 'left', 'right', 'width', 'overflow'] as const
-    const previous = properties.map(property => ({ property, value: body.style.getPropertyValue(property), priority: body.style.getPropertyPriority(property) }))
-    const rootOverflow = root.style.getPropertyValue('overflow')
-    const rootPriority = root.style.getPropertyPriority('overflow')
-    body.style.position = 'fixed'
-    body.style.top = `-${scrollY}px`
-    body.style.left = '0'
-    body.style.right = '0'
-    body.style.width = '100%'
-    body.style.overflow = 'hidden'
-    root.style.overflow = 'hidden'
-    element?.showModal()
-    return () => {
-      element?.close()
-      previous.forEach(({ property, value, priority }) => {
-        if (value) body.style.setProperty(property, value, priority)
-        else body.style.removeProperty(property)
-      })
-      if (rootOverflow) root.style.setProperty('overflow', rootOverflow, rootPriority)
-      else root.style.removeProperty('overflow')
-      window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' })
+  const [dateDraft, setDateDraft] = useState<{ startedOn: string; finishedOn: string }>()
+  const [dateError, setDateError] = useState('')
+  const [genreError, setGenreError] = useState('')
+  const dates = dateDraft ?? { startedOn: saved?.startedOn ?? '', finishedOn: saved?.finishedOn ?? '' }
+  const currentGenre = hasBookGenre(detail.genre) ? detail.genre : undefined
+  const availableGenres = currentGenre && !genreOptions.some(option => option.value === currentGenre)
+    ? [{ value: currentGenre, label: currentGenre }, ...genreOptions] : genreOptions
+
+  function changeDate(field: keyof typeof dates, value: string) {
+    const next = { ...dates, [field]: value }
+    const { startedOn, finishedOn } = next
+    const error = (startedOn && !isReadingDate(startedOn)) || (finishedOn && !isReadingDate(finishedOn))
+      ? 'Inserisci date di lettura valide.'
+      : startedOn && finishedOn && finishedOn < startedOn ? 'La data di fine non può precedere quella di inizio.' : ''
+    if (error) {
+      setDateDraft(next)
+      setDateError(error)
+    } else if (onUpdate(detail, { startedOn: startedOn || undefined, finishedOn: finishedOn || undefined })) {
+      setDateDraft(undefined)
+      setDateError('')
+    } else {
+      setDateDraft(next)
+      setDateError('Non è stato possibile salvare le date di lettura.')
     }
-  }, [])
+  }
+
+  function changeShelf(shelf: Shelf) {
+    const error = onShelf(detail, shelf)
+    if (!error) setDateDraft(undefined)
+    setDateError(error ?? '')
+  }
   useEffect(() => {
     if (book.description || (!/^\/(?:works|books)\//.test(book.id) && !book.id.startsWith('google:'))) return
     const controller = new AbortController()
     setLoading(true)
     setError('')
     getDescription(book.id, controller.signal, book.workId).then(description => {
-      if (!controller.signal.aborted) setDetail({ ...book, description })
+      if (!controller.signal.aborted) setDetail(previous => ({ ...previous, description }))
     }).catch((err: unknown) => {
       if (!controller.signal.aborted) setError(err instanceof TypeError
         ? 'Connessione non riuscita. Controlla la rete e riprova.'
@@ -140,46 +149,79 @@ function BookDetails({ book, saved, onClose, onShelf, onUpdate, onRemove }: {
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [book, retry])
-  return <dialog ref={dialog} className="book-dialog" onCancel={onClose} onClick={event => {
-    if (event.target === event.currentTarget) onClose()
-  }} aria-labelledby="detail-title">
+  const manual = isManualBook(detail.id)
+  return <BookDialog titleId="detail-title" onClose={onClose}>
     <button className="icon-button dialog-close" onClick={onClose} aria-label="Chiudi scheda"><X size={21} /></button>
     <div className="detail-top">
       <div className="detail-cover-wrap"><Cover book={detail} /></div>
-      <div className="detail-heading"><span className="eyebrow">{detail.genre}</span><h2 id="detail-title">{detail.title}</h2><p>{detail.author}</p>
+      <div className="detail-heading"><span className="eyebrow">{currentGenre ?? 'Genere non disponibile'}</span><h2 id="detail-title">{detail.title}</h2><p>{detail.author}</p>
         <div className="detail-meta">{detail.year && <span>{detail.year}</span>}{detail.pages && <span>{detail.pages} pagine</span>}</div>
         {detail.publisher && <p className="detail-publisher">{detail.publisher}</p>}
-        {detail.isbn && <p className="detail-isbn">ISBN {detail.isbn}{detail.language && <span> · {detail.language.toUpperCase()}</span>}</p>}
+        {(detail.isbn || (manual && detail.language)) && <p className="detail-isbn">
+          {detail.isbn && <>ISBN {detail.isbn}</>}{detail.language && <span>{detail.isbn && ' · '}{detail.language.toUpperCase()}</span>}
+        </p>}
         <span className="shelf-select-label">{saved ? 'Nella tua libreria' : 'Fai spazio a una nuova storia'}</span>
         <div className="select-wrap"><BookMarked size={17} /><SelectMenu<Shelf>
           label={saved ? 'Nella tua libreria' : 'Fai spazio a una nuova storia'}
           value={saved?.shelf} placeholder="Aggiungi alla libreria"
           options={(['want', 'reading', 'read'] as const).map(value => ({ value, label: shelfLabels[value] }))}
-          onChange={value => onShelf(detail, value)} className="shelf-trigger" /></div>
+          onChange={changeShelf} className="shelf-trigger" /></div>
       </div>
     </div>
     <div className="detail-body">
+      <div className="book-genre-picker">
+        <SelectMenu label="Genere del libro" placeholder="Scegli un genere" options={availableGenres}
+          value={currentGenre ?? ''} onChange={genre => {
+            const next = { ...detail, genre }
+            if (saved && !onUpdate(next, {})) {
+              setGenreError('Non è stato possibile salvare il genere.')
+              return
+            }
+            setDetail(next)
+            setGenreError('')
+          }} />
+        {!saved && detail.genre !== book.genre && <p>Il genere verrà salvato quando aggiungi il libro alla libreria.</p>}
+        {genreError && <p className="inline-error" role="alert">{genreError}</p>}
+      </div>
       <div className="section-title-row"><h3>Dentro la storia</h3><BookOpen size={19} /></div>
       {loading ? <p className="loading-inline" role="status"><LoaderCircle size={17} className="spin" /> Cerco la trama…</p>
         : error ? <div className="inline-error" role="alert">{error} <button onClick={() => setRetry(value => value + 1)}>Riprova</button></div>
-          : <p className="synopsis">{detail.description ?? 'La trama non è disponibile per questo libro nel catalogo. Puoi comunque aggiungerlo alla tua libreria.'}</p>}
-      <p className="source-note">{detail.id.startsWith('seed-') ? 'Sintesi originale della redazione · Le copertine possono riferirsi a edizioni diverse.'
+          : <p className="synopsis">{detail.description ?? (manual ? 'Non hai ancora aggiunto una trama.' : 'La trama non è disponibile per questo libro nel catalogo. Puoi comunque aggiungerlo alla tua libreria.')}</p>}
+      <p className="source-note">{manual ? 'Libro aggiunto manualmente.'
+        : detail.id.startsWith('seed-') ? 'Sintesi originale della redazione · Le copertine possono riferirsi a edizioni diverse.'
         : detail.id.startsWith('google:') ? <><a href={`https://books.google.com/books?id=${encodeURIComponent(detail.id.slice(7))}`} target="_blank" rel="noopener noreferrer">Fonte: Google Books <ExternalLink size={10} /></a> · La trama può essere nella lingua originale.</>
           : 'Fonte: Open Library · La trama può essere nella lingua originale.'}</p>
       {saved?.shelf === 'reading' && <div className="reading-progress">
         <label htmlFor="progress">Il tuo viaggio tra le pagine <strong>{saved.progress}%</strong></label>
         <input id="progress" type="range" min="0" max="100" step="1" value={saved.progress}
           onChange={event => onUpdate(detail, { progress: Number(event.target.value) })} />
-        <div className="progress-caption"><span>Appena iniziato</span><button onClick={() => onShelf(detail, 'read')}>L’ho finito <Check size={14} /></button></div>
+        <div className="progress-caption"><span>Appena iniziato</span><button onClick={() => changeShelf('read')}>L’ho finito <Check size={14} /></button></div>
       </div>}
       {saved?.shelf === 'read' && <div className="rating"><span>Quanto ti è piaciuto?</span><div role="group" aria-label="Valutazione del libro">
         {[1, 2, 3, 4, 5].map(value => <button key={value} aria-label={`${value} ${value === 1 ? 'stella' : 'stelle'}`} aria-pressed={saved.rating === value}
           onClick={() => onUpdate(detail, { rating: saved.rating === value ? 0 : value })}>
           <Star fill={value <= saved.rating ? 'currentColor' : 'none'} size={25} /></button>)}
       </div></div>}
+      {saved && saved.shelf !== 'want' && <section className="reading-dates" aria-labelledby="reading-dates-title">
+        <div className="section-title-row"><h3 id="reading-dates-title">Date di lettura</h3></div>
+        <p>Facoltative, con salvataggio automatico.</p>
+        <div className="reading-date-fields">
+          {([
+            ['startedOn', 'Inizio lettura', 'Rimuovi data di inizio'],
+            ['finishedOn', 'Fine lettura', 'Rimuovi data di fine'],
+          ] as const).filter(([field]) => field === 'startedOn' || saved.shelf === 'read').map(([field, label, removeLabel]) => <div key={field}>
+            <label>{label}<input type="date" value={dates[field]} onChange={event => {
+              if (!event.currentTarget.validity.badInput) changeDate(field, event.currentTarget.value)
+            }} /></label>
+            <button type="button" className="clear-reading-date" disabled={!dates[field]} onClick={() => changeDate(field, '')}>{removeLabel}</button>
+          </div>)}
+        </div>
+      </section>}
+      {dateError && <p className="inline-error" role="alert">{dateError}</p>}
+      {saved && manual && <button className="text-button edit-manual-book" onClick={() => onEdit(saved.book)}><Pencil size={15} /> Modifica libro</button>}
       {saved && <button className="remove-book" onClick={onRemove}><Trash2 size={14} /> Rimuovi dalla libreria</button>}
     </div>
-  </dialog>
+  </BookDialog>
 }
 
 export default function App() {
@@ -214,6 +256,7 @@ export default function App() {
   const [searchError, setSearchError] = useState('')
   const [searchAttempt, setSearchAttempt] = useState(0)
   const [selected, setSelected] = useState<Book | null>(null)
+  const [manualBook, setManualBook] = useState<Book | 'new' | null>(null)
   const [notice, setNotice] = useState(catalogSettings.error)
   const [online, setOnline] = useState(navigator.onLine)
   const [install, setInstall] = useState<InstallEvent | null>(null)
@@ -224,17 +267,35 @@ export default function App() {
   const searchSection = useRef<HTMLElement>(null)
 
   const commit = useCallback((next: Library) => {
-    if (initial.error) { setNotice('Salvataggio bloccato per proteggere i dati esistenti. Usa “Importa” per ripristinare una copia valida.'); return }
+    if (initial.error) { setNotice('Salvataggio bloccato per proteggere i dati esistenti. Usa “Importa” per ripristinare una copia valida.'); return false }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       libraryRef.current = next
       setLibrary(next)
       setStorageError('')
-    } catch { setStorageError('Spazio insufficiente o salvataggio bloccato. La modifica non è stata salvata: esporta la libreria e controlla le impostazioni del browser.') }
+      return true
+    } catch {
+      setStorageError('Spazio insufficiente o salvataggio bloccato. La modifica non è stata salvata: esporta la libreria e controlla le impostazioni del browser.')
+      return false
+    }
   }, [initial.error])
 
   const saveShelf = (book: Book, shelf: Shelf) => {
-    commit(setBookShelf(libraryRef.current, book, shelf))
+    const current = libraryRef.current[book.id]
+    const next = setBookShelf(libraryRef.current, book, shelf)
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    if (shelf === 'reading' && current?.shelf !== 'reading' && !current?.startedOn
+      && (!current?.finishedOn || today <= current.finishedOn)) {
+      next[book.id].startedOn = today
+    }
+    if (shelf === 'read' && current?.shelf === 'reading' && !current.finishedOn) {
+      if (current.startedOn && current.startedOn > today) {
+        return 'Correggi la data di inizio prima di segnare il libro come finito.'
+      }
+      next[book.id].finishedOn = today
+    }
+    if (!commit(next)) return 'Non è stato possibile aggiornare lo scaffale.'
   }
   useEffect(() => {
     if (!notice) return
@@ -302,6 +363,7 @@ export default function App() {
     return totals
   }, { reading: 0, want: 0, read: 0 })
   const discovering = view === 'discover'
+  const showingStats = view === 'stats'
   const searching = discovering && !!submitted
   const catalogSource = searching ? searchSource : 'Open Library'
   const submittedSearch = parseBookSearch(submitted)
@@ -311,15 +373,16 @@ export default function App() {
     .filter(item => view === 'library' || item.shelf === view).map(item => item.book)
   const filtered = filterBooks(source, discovering ? '' : query, discovering ? 'Tutti' : genre)
   const displayed = sort === 'title' ? [...filtered].sort((a, b) => a.title.localeCompare(b.title, catalogLocales[catalogLocale].language))
-    : sort === 'author' ? [...filtered].sort((a, b) => a.author.localeCompare(b.author, catalogLocales[catalogLocale].language)) : filtered
-  const title = searching ? searchedIsbn ? `Risultati per ISBN ${searchedIsbn}` : `Risultati per “${submitted}”` : discovering ? 'Esplora il catalogo' : view === 'library' ? 'La mia libreria' : shelfLabels[view]
+    : sort === 'author' ? [...filtered].sort((a, b) => a.author.localeCompare(b.author, catalogLocales[catalogLocale].language))
+      : sort === 'rating' ? [...filtered].sort((a, b) => (library[b.id]?.rating ?? 0) - (library[a.id]?.rating ?? 0)) : filtered
+  const title = searching ? searchedIsbn ? `Risultati per ISBN ${searchedIsbn}` : `Risultati per “${submitted}”` : discovering ? 'Esplora il catalogo' : view === 'library' || showingStats ? 'La mia libreria' : shelfLabels[view]
   const openBook = (book: Book) => setSelected(libraryRef.current[book.id]?.book ?? book)
 
   function exportLibrary() {
     const blob = new Blob([JSON.stringify(libraryRef.current, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
-    anchor.href = url; anchor.download = 'tra-le-righe-libreria.json'; anchor.click()
+    anchor.href = url; anchor.download = 'mybookshelf-libreria.json'; anchor.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
   async function importLibrary(file?: File) {
@@ -339,12 +402,13 @@ export default function App() {
   return <div className="app-shell">
     <a className="skip-link" href="#main">Vai al contenuto</a>
     <aside className="sidebar">
-      <button className="brand" onClick={() => navigate('discover')} aria-label="Tra le righe, pagina iniziale"><span className="brand-icon"><BookOpen size={25} strokeWidth={1.6} /></span><span>tra le righe<span className="brand-dot">.</span><small>IL TUO MONDO DI LIBRI</small></span></button>
+      <button className="brand" onClick={() => navigate('discover')} aria-label="MyBookshelf, pagina iniziale"><span className="brand-icon"><BookOpen size={25} strokeWidth={1.6} /></span><span>MyBookshelf<span className="brand-dot" aria-hidden="true">.</span><small>IL TUO MONDO DI LIBRI</small></span></button>
       <div className="sidebar-content">
         <span className="nav-label">IL TUO SPAZIO</span>
         <nav className="primary-nav" aria-label="Navigazione principale">
           <button className={discovering ? 'active' : ''} onClick={() => navigate('discover')}><Compass size={20} /> Esplora <span className="active-dot" /></button>
           <button className={view === 'library' ? 'active' : ''} onClick={() => navigate('library')}><LibraryBig size={20} /> La mia libreria <span className="nav-count">{Object.keys(library).length}</span></button>
+          <button className={showingStats ? 'active' : ''} aria-current={showingStats ? 'page' : undefined} onClick={() => navigate('stats')}><ChartNoAxesColumn size={20} /> Statistiche</button>
         </nav>
         <span className="nav-label shelf-label">I MIEI SCAFFALI</span>
         <nav className="shelf-nav" aria-label="Scaffali">
@@ -358,7 +422,7 @@ export default function App() {
     </aside>
     <div className="main-shell">
       <header className="topbar">
-        <div className="mobile-brand"><BookOpen size={23} /><span>tra le righe.</span></div>
+        <div className="mobile-brand"><BookOpen size={23} /><span>MyBookshelf<span className="brand-dot" aria-hidden="true">.</span></span></div>
         <div className="breadcrumb">Il piacere di perdersi in una storia<span>✦</span></div>
         <button className="install-button" onClick={async () => {
           if (install) {
@@ -367,7 +431,7 @@ export default function App() {
           } else setShowInstallHelp(value => !value)
         }}><ArrowDownToLine size={17} /><span>Portami con te</span></button>
       </header>
-      {searchSource === 'Open Library' && <details className="catalog-setup">
+      {!showingStats && searchSource === 'Open Library' && <details className="catalog-setup">
         <summary><span>Catalogo limitato · Open Library</span><strong>Attiva Google Books</strong></summary>
         <p>Per alcuni titoli mancano molte edizioni. Configurando una chiave API, Google Books diventa la fonte per le ricerche di titoli, autori e ISBN; al momento non è attivo. Esplora continua a sfogliare Open Library.</p>
         <ol>
@@ -389,13 +453,16 @@ export default function App() {
           </section>
           {counts.reading > 0 && <section className="continue-reading"><div><BookOpen size={20} /><span>Una storia ti aspetta<strong>{Object.values(library).find(item => item.shelf === 'reading')?.book.title}</strong></span></div><button onClick={() => navigate('reading')}>Continua a leggere <ArrowRight size={16} /></button></section>}
         </>}
-        {!discovering && <section className="library-intro"><span className="eyebrow">IL TUO DIARIO DI LETTURA</span><h1>Le <i>tue</i> storie.</h1><p>Ogni libro è un incontro. Qui custodisci i tuoi.</p><div className="library-stats"><span><BookOpen size={18} /><strong>{counts.reading}</strong> in lettura</span><span><Bookmark size={18} /><strong>{counts.want}</strong> da leggere</span><span><BookCheck size={18} /><strong>{counts.read}</strong> letti</span></div></section>}
-        <section className="catalog-section" ref={searchSection} aria-labelledby="catalog-title">
+        {showingStats && <ReadingStatistics library={library} onOpenRead={() => navigate('read')} />}
+        {!discovering && !showingStats && <section className="library-intro"><span className="eyebrow">IL TUO DIARIO DI LETTURA</span><h1>Le <i>tue</i> storie.</h1><p>Ogni libro è un incontro. Qui custodisci i tuoi.</p><div className="library-stats"><span><BookOpen size={18} /><strong>{counts.reading}</strong> in lettura</span><span><Bookmark size={18} /><strong>{counts.want}</strong> da leggere</span><span><BookCheck size={18} /><strong>{counts.read}</strong> letti</span></div></section>}
+        {!discovering && !showingStats && <button className="button-green add-manual-book" onClick={() => setManualBook('new')}><Plus size={16} /> Aggiungi libro manualmente</button>}
+        {!showingStats && <section className="catalog-section" ref={searchSection} aria-labelledby="catalog-title">
           <div className="catalog-heading"><div><span className="eyebrow">{discovering ? `DAL CATALOGO ${catalogSource.toUpperCase()}` : 'LA TUA COLLEZIONE'}</span><h2 id="catalog-title">{title}<span className="title-dot">.</span></h2></div>
             <div className="catalog-tools">{!discovering && <><button className="text-button" onClick={exportLibrary} title="Esporta la libreria in JSON" aria-label="Esporta libreria"><ArrowDownToLine size={16} /><span>Esporta</span></button><button className="text-button" onClick={() => importInput.current?.click()} aria-label="Importa libreria"><Plus size={16} /><span>Importa</span></button></>}
               <SelectMenu label="Ordina libri" value={sort} onChange={setSort} className="sort-trigger" options={[
                 { value: 'suggested', label: discovering ? 'In evidenza' : 'Ordine di aggiunta' },
                 { value: 'title', label: 'Titolo A–Z' }, { value: 'author', label: 'Autore A–Z' },
+                ...(!discovering ? [{ value: 'rating', label: 'Valutazione più alta' }] : []),
               ]} />
             </div>
           </div>
@@ -452,17 +519,32 @@ export default function App() {
             }
           }}>{searchState === 'loading' ? <><LoaderCircle className="spin" size={16} /> Caricamento…</> : <>Carica altri libri <Plus size={16} /></>}</button></div>}
           {discovering && searchState === 'done' && displayed.length > 0 && <p className="results-note">{displayed.length} {displayed.length === 1 ? 'edizione' : 'edizioni'} · Catalogo {catalogSource} · {searchedIsbn ? 'Corrispondenza ISBN-10 / ISBN-13, senza filtro lingua.' : `${catalogLocales[catalogLocale].label} · Nessun ripiego automatico su altre lingue.`} {nextOffset === undefined && !searchedIsbn && 'Fine dei risultati per questa selezione. Prova un altro genere o una ricerca.'} Le trame possono essere nella lingua originale.</p>}
-        </section>
+        </section>}
         {discovering && !searching && <section className="editorial-strip"><div className="editorial-icon"><Flower2 size={34} strokeWidth={1.2} /></div><div><span className="eyebrow">IL BELLO DELLA LETTURA</span><h3>Non serve andare lontano, <i>basta aprire un libro.</i></h3></div><BookOpen size={30} strokeWidth={1.2} /></section>}
-        <footer><span>tra le righe<span className="brand-dot">.</span><small>Un posto per le storie. E per te.</small></span><p>Fatto per chi ama leggere <Heart size={12} /></p></footer>
+        <footer><span>MyBookshelf<span className="brand-dot" aria-hidden="true">.</span><small>Un posto per le storie. E per te.</small></span><p>Fatto per chi ama leggere <Heart size={12} /></p></footer>
       </main>
     </div>
-    <nav className="mobile-nav" aria-label="Navigazione mobile"><button className={discovering ? 'active' : ''} onClick={() => navigate('discover')}><Compass size={21} />Esplora</button><button className={view === 'library' ? 'active' : ''} onClick={() => navigate('library')}><LibraryBig size={21} />Libreria</button><button className={view === 'reading' ? 'active' : ''} onClick={() => navigate('reading')}><BookOpen size={21} />In lettura</button><button className={view === 'want' ? 'active' : ''} onClick={() => navigate('want')}><Bookmark size={21} />Da leggere</button><button className={view === 'read' ? 'active' : ''} onClick={() => navigate('read')}><BookCheck size={21} />Letti</button></nav>
+    <nav className="mobile-nav" aria-label="Navigazione mobile"><button className={discovering ? 'active' : ''} onClick={() => navigate('discover')}><Compass size={21} />Esplora</button><button className={view === 'library' ? 'active' : ''} onClick={() => navigate('library')}><LibraryBig size={21} />Libreria</button><button className={view === 'reading' ? 'active' : ''} onClick={() => navigate('reading')}><BookOpen size={21} />In lettura</button><button className={view === 'want' ? 'active' : ''} onClick={() => navigate('want')}><Bookmark size={21} />Da leggere</button><button className={view === 'read' ? 'active' : ''} onClick={() => navigate('read')}><BookCheck size={21} />Letti</button><button className={showingStats ? 'active' : ''} aria-current={showingStats ? 'page' : undefined} onClick={() => navigate('stats')}><ChartNoAxesColumn size={21} />Statistiche</button></nav>
     <input ref={importInput} type="file" accept=".json,application/json" hidden aria-label="Importa libreria" onChange={event => { void importLibrary(event.target.files?.[0]); event.target.value = '' }} />
-    {selected && <BookDetails key={selected.id} book={selected} saved={library[selected.id]} onClose={() => setSelected(null)} onShelf={saveShelf}
+    {manualBook && <ManualBookDialog book={manualBook === 'new' ? undefined : manualBook} onClose={() => setManualBook(null)}
+      onSave={(book, shelf) => {
+        if (manualBook === 'new') {
+          const error = saveShelf(book, shelf)
+          if (error) return error
+          navigate('library')
+        } else {
+          const current = libraryRef.current[book.id]
+          if (!current) return 'Il libro non è più nella libreria.'
+          if (!commit({ ...libraryRef.current, [book.id]: { ...current, book } })) return 'Non è stato possibile aggiornare il libro.'
+          setSelected(book)
+        }
+        setManualBook(null)
+      }} />}
+    {!manualBook && selected && <BookDetails key={selected.id} book={selected} saved={library[selected.id]} onClose={() => setSelected(null)} onShelf={saveShelf}
+      onEdit={setManualBook}
       onUpdate={(book, patch) => {
         const current = libraryRef.current[book.id]
-        if (current) commit({ ...libraryRef.current, [book.id]: { ...current, book, ...patch } })
+        return !!current && commit({ ...libraryRef.current, [book.id]: { ...current, book, ...patch } })
       }} onRemove={() => {
         const next = { ...libraryRef.current }; delete next[selected.id]; commit(next); setSelected(null)
       }} />}

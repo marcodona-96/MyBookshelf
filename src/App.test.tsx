@@ -28,7 +28,7 @@ beforeEach(() => {
     configurable: true, value: function (this: HTMLDialogElement) { this.removeAttribute('open') },
   })
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 
 function selectOption(label: string, option: string) {
   fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' })
@@ -36,6 +36,91 @@ function selectOption(label: string, option: string) {
 }
 
 describe('flusso lettore', () => {
+  it('aggiunge un libro senza ISBN con copertina locale e ne modifica i dati dopo il riavvio', async () => {
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
+    const image = new File([Uint8Array.from(atob(png), char => char.charCodeAt(0))], 'copertina.png', { type: 'image/png' })
+    vi.setSystemTime(new Date(2024, 2, 1, 23, 30))
+    const { unmount } = render(<App />)
+    const openLibrary = () => fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' }))
+      .getByRole('button', { name: /La mia libreria/ }))
+
+    openLibrary()
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiungi libro manualmente' }))
+    fireEvent.change(screen.getByLabelText('Titolo'), { target: { value: 'Le cronache del borgo' } })
+    fireEvent.change(screen.getByLabelText('Autore'), { target: { value: 'Un autore locale' } })
+    fireEvent.change(screen.getByLabelText('Editore'), { target: { value: 'Tipografia' } })
+    fireEvent.change(screen.getByLabelText('Numero di pagine'), { target: { value: '144' } })
+    fireEvent.change(screen.getByLabelText('Copertina'), { target: { files: [image] } })
+    fireEvent.change(screen.getByLabelText('Scaffale'), { target: { value: 'reading' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva libro' }))
+    await screen.findByAltText('Copertina di Le cronache del borgo')
+    const [saved] = Object.values(parseLibrary(localStorage.getItem(STORAGE_KEY)))
+    expect(saved).toMatchObject({
+      shelf: 'reading', startedOn: '2024-03-01',
+      book: { title: 'Le cronache del borgo', author: 'Un autore locale', publisher: 'Tipografia', pages: 144, cover: `data:image/png;base64,${png}` },
+    })
+    expect(saved.book).not.toHaveProperty('isbn')
+
+    unmount()
+    render(<App />)
+    openLibrary()
+    fireEvent.click(screen.getByRole('button', { name: 'Apri Le cronache del borgo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Modifica libro' }))
+    fireEvent.change(screen.getByLabelText('ISBN'), { target: { value: '978-88-310-0338-5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva libro' }))
+    expect(screen.getByRole('alert').textContent).toContain('ISBN-10 o ISBN-13 valido')
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[saved.book.id]).toEqual(saved)
+    fireEvent.change(screen.getByLabelText('ISBN'), { target: { value: '978-88-310-0338-4' } })
+    fireEvent.click(screen.getByLabelText('Rimuovi la copertina attuale'))
+    fireEvent.click(screen.getByRole('button', { name: 'Salva libro' }))
+    expect(within(screen.getByRole('dialog')).getByText('ISBN 9788831003384')).toBeTruthy()
+    const updated = parseLibrary(localStorage.getItem(STORAGE_KEY))[saved.book.id]
+    expect(updated).toMatchObject({ shelf: 'reading', startedOn: '2024-03-01', book: { isbn: '9788831003384' } })
+    expect(updated.book).not.toHaveProperty('cover')
+  })
+
+  it('mantiene modificabile il genere dopo la selezione e riaprendo la scheda', async () => {
+    const [first, second, classified] = books
+    vi.mocked(discoverBooks).mockResolvedValue({
+      books: [{ ...first, genre: 'Dal catalogo' }, { ...second, genre: '' }, { ...classified, genre: 'Biografia' }],
+    })
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      [second.id]: { book: { ...second, genre: '' }, shelf: 'read', progress: 100, rating: 0 },
+    }))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: `Apri ${first.title}` }))
+    selectOption('Genere del libro', 'Fantasy')
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[first.id]).toBeUndefined()
+    selectOption('Fai spazio a una nuova storia', 'Letti')
+    expect(screen.getByRole('combobox', { name: 'Genere del libro' }).textContent).toBe('Fantasy')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${second.title}` }))
+    selectOption('Genere del libro', 'Thriller')
+    expect(screen.getByRole('combobox', { name: 'Genere del libro' }).textContent).toBe('Thriller')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${second.title}` }))
+    expect(screen.getByRole('combobox', { name: 'Genere del libro' }).textContent).toBe('Thriller')
+    selectOption('Genere del libro', 'Fantasy')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${classified.title}` }))
+    expect(screen.getByRole('combobox', { name: 'Genere del libro' }).textContent).toBe('Biografia')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    const library = parseLibrary(localStorage.getItem(STORAGE_KEY))
+    for (const book of [first, second]) expect(library[book.id].book.genre).toBe('Fantasy')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' })).getByRole('button', { name: 'Statistiche' }))
+    expect(screen.getByText('Fantasy').closest('li')?.textContent).toBe('Fantasy2')
+  })
+
+  it('mostra la copertina fittizia solo quando quella reale manca o non si carica', async () => {
+    render(<App />)
+    const card = (await screen.findByRole('button', { name: `Apri ${books[0].title}` })).closest('.book-card')!
+    const cover = card.querySelector('img')!
+    expect(card.querySelector('.cover-fallback')).toBeNull()
+    expect(cover.closest('.book-cover')).toBeNull()
+    fireEvent.error(cover)
+    expect(card.querySelector('.cover-fallback')).toBeTruthy()
+  })
+
   it('blocca lo sfondo e ripristina posizione e stili alla chiusura del dialogo', async () => {
     vi.spyOn(window, 'scrollY', 'get').mockReturnValue(350)
     document.body.style.position = 'relative'
@@ -94,6 +179,120 @@ describe('flusso lettore', () => {
     expect(screen.getByRole('button', { name: '4 stelle' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: 'Rimuovi dalla libreria' }))
     expect(parseLibrary(localStorage.getItem(STORAGE_KEY))).toEqual({})
+  })
+
+  it('salva le date automaticamente, registra la fine e aggiorna le statistiche dopo una rimozione', async () => {
+    vi.setSystemTime(new Date(2024, 2, 1, 23, 30))
+    const book = books[0]
+    const { unmount } = render(<App />)
+    const mobileStats = () => within(screen.getByRole('navigation', { name: 'Navigazione mobile' })).getByRole('button', { name: 'Statistiche' })
+    fireEvent.click(mobileStats())
+    expect(screen.getByText('Nessun libro letto con un genere noto.')).toBeTruthy()
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' })).getByRole('button', { name: 'Esplora' }))
+    fireEvent.click(await screen.findByRole('button', { name: `Aggiungi ${book.title} a Da leggere` }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${book.title}` }))
+    expect(screen.queryByLabelText('Inizio lettura')).toBeNull()
+    expect(screen.queryByLabelText('Fine lettura')).toBeNull()
+    selectOption('Nella tua libreria', 'In lettura')
+    expect(screen.getByLabelText<HTMLInputElement>('Inizio lettura').value).toBe('2024-03-01')
+    expect(screen.queryByLabelText('Fine lettura')).toBeNull()
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id].startedOn).toBe('2024-03-01')
+    fireEvent.change(screen.getByLabelText('Inizio lettura'), { target: { value: '2024-02-28' } })
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id].startedOn).toBe('2024-02-28')
+    fireEvent.click(screen.getByRole('button', { name: 'L’ho finito' }))
+    fireEvent.change(screen.getByLabelText('Fine lettura'), { target: { value: '2024-02-27' } })
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain('non può precedere')
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id]).toMatchObject({ shelf: 'read', finishedOn: '2024-03-01' })
+    unmount()
+
+    render(<App />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' })).getByRole('button', { name: 'Statistiche' }))
+    expect(screen.getByRole('heading', { name: 'Statistiche di lettura' })).toBeTruthy()
+    expect(screen.getByText('112')).toBeTruthy()
+    expect(screen.getByRole('meter', { name: 'marzo' }).getAttribute('value')).toBe('1')
+    expect(screen.getByText('Narrativa')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Vai allo scaffale Letti' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${book.title}` }))
+    expect(screen.getByLabelText<HTMLInputElement>('Inizio lettura').value).toBe('2024-02-28')
+    expect(screen.getByLabelText<HTMLInputElement>('Fine lettura').value).toBe('2024-03-01')
+    fireEvent.click(screen.getByRole('button', { name: 'Rimuovi data di inizio' }))
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id]).not.toHaveProperty('startedOn')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(mobileStats())
+    expect(screen.queryByText('112')).toBeNull()
+    expect(screen.getByRole('meter', { name: 'marzo' }).getAttribute('value')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: 'Vai allo scaffale Letti' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${book.title}` }))
+    fireEvent.click(screen.getByRole('button', { name: 'Rimuovi data di fine' }))
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id]).toMatchObject({ shelf: 'read' })
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id]).not.toHaveProperty('finishedOn')
+  })
+
+  it('lascia vuota la data di fine se il libro non era in lettura', async () => {
+    const [first, second] = books
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: `Apri ${first.title}` }))
+    selectOption('Fai spazio a una nuova storia', 'Letti')
+    expect(screen.getByLabelText<HTMLInputElement>('Fine lettura').value).toBe('')
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(screen.getByRole('button', { name: `Aggiungi ${second.title} a Da leggere` }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${second.title}` }))
+    selectOption('Nella tua libreria', 'Letti')
+    const library = parseLibrary(localStorage.getItem(STORAGE_KEY))
+    for (const book of [first, second]) {
+      expect(library[book.id]).toMatchObject({ shelf: 'read', progress: 100 })
+      expect(library[book.id]).not.toHaveProperty('finishedOn')
+    }
+  })
+
+  it('ordina i libri della libreria per valutazione, con i non valutati in fondo', async () => {
+    const [first, second, third] = books
+    const { unmount } = render(<App />)
+    for (const book of [first, second, third]) {
+      fireEvent.click(await screen.findByRole('button', { name: `Aggiungi ${book.title} a Da leggere` }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${first.title}` }))
+    selectOption('Nella tua libreria', 'Letti')
+    fireEvent.click(screen.getByRole('button', { name: '5 stelle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(screen.getByRole('button', { name: `Apri ${second.title}` }))
+    selectOption('Nella tua libreria', 'Letti')
+    fireEvent.click(screen.getByRole('button', { name: '3 stelle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chiudi scheda' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Navigazione principale' })).getByRole('button', { name: 'La mia libreria 3' }))
+    selectOption('Ordina libri', 'Valutazione più alta')
+
+    const cardTitles = () => [...document.querySelectorAll('.book-grid .book-title')].map(button => button.textContent)
+    await waitFor(() => expect(cardTitles()).toEqual([first.title, second.title, third.title]))
+    unmount()
+  })
+
+  it('compila la data di inizio aggiungendo direttamente in In lettura e conserva una data già inserita', async () => {
+    vi.setSystemTime(new Date(2024, 2, 1, 23, 30))
+    const book = books[0]
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: `Apri ${book.title}` }))
+    selectOption('Fai spazio a una nuova storia', 'In lettura')
+    expect(screen.getByLabelText<HTMLInputElement>('Inizio lettura').value).toBe('2024-03-01')
+    fireEvent.change(screen.getByLabelText('Inizio lettura'), { target: { value: '2024-02-28' } })
+    selectOption('Nella tua libreria', 'Da leggere')
+    expect(screen.queryByLabelText('Inizio lettura')).toBeNull()
+    selectOption('Nella tua libreria', 'In lettura')
+    expect(screen.getByLabelText<HTMLInputElement>('Inizio lettura').value).toBe('2024-02-28')
+  })
+
+  it('conserva una fine già inserita senza aggiungere un inizio successivo alla fine', async () => {
+    vi.setSystemTime(new Date(2024, 2, 1, 23, 30))
+    const book = books[0]
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: `Apri ${book.title}` }))
+    selectOption('Fai spazio a una nuova storia', 'Letti')
+    fireEvent.change(screen.getByLabelText('Fine lettura'), { target: { value: '2024-01-19' } })
+    selectOption('Nella tua libreria', 'In lettura')
+    expect(screen.getByLabelText<HTMLInputElement>('Inizio lettura').value).toBe('')
+    expect(screen.queryByLabelText('Fine lettura')).toBeNull()
+    selectOption('Nella tua libreria', 'Letti')
+    expect(parseLibrary(localStorage.getItem(STORAGE_KEY))[book.id]).toMatchObject({ shelf: 'read', finishedOn: '2024-01-19' })
   })
 
   it('non sovrascrive i dati illeggibili', async () => {
