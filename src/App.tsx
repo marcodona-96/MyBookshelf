@@ -154,7 +154,7 @@ function BookDetails({ book, saved, onClose, onShelf, onUpdate, onRemove, onEdit
     <button className="icon-button dialog-close" onClick={onClose} aria-label="Chiudi scheda"><X size={21} /></button>
     <div className="detail-top">
       <div className="detail-cover-wrap"><Cover book={detail} /></div>
-      <div className="detail-heading"><span className="eyebrow">{currentGenre ?? 'Genere non disponibile'}</span><h2 id="detail-title">{detail.title}</h2><p>{detail.author}</p>
+      <div className="detail-heading"><h2 id="detail-title">{detail.title}</h2><p>{detail.author}</p>
         <div className="detail-meta">{detail.year && <span>{detail.year}</span>}{detail.pages && <span>{detail.pages} pagine</span>}</div>
         {detail.publisher && <p className="detail-publisher">{detail.publisher}</p>}
         {(detail.isbn || (manual && detail.language)) && <p className="detail-isbn">
